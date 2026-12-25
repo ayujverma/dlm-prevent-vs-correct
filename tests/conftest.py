@@ -9,9 +9,13 @@ The answer is right when i = GOOD and at least 3 neighbours are GOOD. The first 
 """
 
 import math
+import os
+from pathlib import Path
 
 import pytest
 import torch
+
+from pvc.tasks import Problem, Task
 
 GOOD, BAD, FILL, EOS, MASK, V = 1, 2, 3, 4, 5, 8
 MISLEADING, HELPFUL, DEAF = 6, 7, 0
@@ -42,7 +46,7 @@ class ToyWorld:
 
     def decode(self, ids):
         right = len(ids) == W and ids[TARGET] == GOOD and sum(ids[j] == GOOD for j in NEIGHBOURS) >= 3
-        return f"#### {int(right)}"
+        return "right" if right else "wrong"
 
     def logits(self, x, start, end):
         self.calls += 1
@@ -62,10 +66,40 @@ class ToyWorld:
         return out
 
 
+class ToyTask(Task):
+    """Problems alternate between the two worlds, so each arm should win half of them."""
+
+    name = "gsm8k"
+
+    def __init__(self, n=5):
+        self.problems = [Problem(f"toy/{i}", i, str([MISLEADING, HELPFUL][i % 2]), None) for i in range(n)]
+
+    def extract(self, text, problem):
+        return text
+
+    def grade(self, answers, problem):
+        return [a == "right" for a in answers]
+
+    def solution(self, problem):
+        return "right"
+
+    def corrupted(self, problem):
+        return "wrong"
+
+
 @pytest.fixture
 def toy(monkeypatch):
     monkeypatch.setattr("pvc.branch.choose_targets", lambda *a: [TARGET])
     return ToyWorld()
+
+
+@pytest.fixture(scope="session")
+def official():
+    """The official repositories, where the machine has them (on TACC, after setup.sh)."""
+    path = os.environ.get("PVC_OFFICIAL")
+    if not path:
+        pytest.skip("PVC_OFFICIAL is not set")
+    return Path(path)
 
 
 class RandomNet(torch.nn.Module):
@@ -85,6 +119,15 @@ class RandomNet(torch.nn.Module):
         h = self.emb(x) + self.pos(torch.arange(x.shape[1]))
         h = h + self.att(h, h, h, need_weights=False)[0]
         return 3 * self.head(h)[:, start:end]
+
+    def all_logits(self, x):
+        return self.logits(x, 0, x.shape[1])
+
+    def encode_prompt(self, prompt):
+        return [int(t) for t in prompt.split()]
+
+    def decode(self, ids):
+        return "right" if sum(ids) % 2 else "wrong"
 
 
 @pytest.fixture

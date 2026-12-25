@@ -1,70 +1,76 @@
-# Shared environment and guardrails for Lonestar6 gpu-a100 jobs (3x A100 40GB per node).
-# Source this file; do not execute it directly.
-#
-# Reuses what llada-span-repair already installed: its venv, LLaDA-8B-Instruct and the GSM8K test file.
+# Settings and helpers shared by the jobs. The .slurm files source it; do not run it directly.
 
 set -euo pipefail
-
 die() { echo "ERROR: $*" >&2; exit 1; }
 
-[[ -n "${WORK:-}" && -n "${SCRATCH:-}" ]] || die "WORK and SCRATCH must be set (this script runs on TACC only)"
+[[ -n "${SLURM_JOB_ID:-}" && -n "${WORK:-}" ]] || die "submit this with sbatch on Lonestar6"
+[[ -f "$WORK/pvc/env.sh" ]] || die "run setup first, on a login node: bash scripts/tacc/setup.sh"
+# shellcheck source=/dev/null
+source "$WORK/pvc/env.sh"  # PVC_VENV, PVC_MODEL, PVC_DATA, PVC_OFFICIAL
+PY=$PVC_VENV/bin/python
+RESULTS=$WORK/pvc/results
+MANIFEST=scripts/tacc/llada-8b-instruct.txt
+GPUS=3
+[[ -f src/pvc/run.py ]] || die "submit from the repository folder"
+[[ -x "$PY" ]] || die "$PVC_VENV is gone (SCRATCH is purged after 10 days): run scripts/tacc/setup.sh again"
+[[ -d "$PVC_MODEL" && -d "$PVC_DATA" && -d "$PVC_OFFICIAL" ]] || die "files moved: run scripts/tacc/setup.sh again"
 
-PVC_REPO=${PVC_REPO:-$WORK/pvc/repo}
-PVC_RESULTS=${PVC_RESULTS:-$WORK/pvc/results}
-PVC_VENV=${PVC_VENV:-$SCRATCH/sv_t2m/venv}
-PVC_HF_MODEL=${PVC_HF_MODEL:-$WORK/sv_t2m/hf/LLaDA-8B-Instruct}
-PVC_GSM8K=${PVC_GSM8K:-$WORK/sv_t2m/data/raw/gsm8k_test.jsonl}
-PVC_PY=$PVC_VENV/bin/python
-PVC_GPUS=3
+LOCAL=/tmp/pvc_$SLURM_JOB_ID  # node-local, removed when the job ends
+mkdir -p "$LOCAL"
+trap 'rm -rf "$LOCAL"' EXIT
 
-start_job() {  # start_job <out_dir>
-    [[ -n "${SLURM_JOB_ID:-}" ]] || die "submit this with sbatch (never run the model on a login node)"
-    [[ "${SLURM_JOB_PARTITION:-}" == gpu-a100 ]] || die "partition '${SLURM_JOB_PARTITION:-}' != gpu-a100"
-    [[ -d "$PVC_REPO/.git" ]] || die "$PVC_REPO is not a git checkout"
-    [[ "$(cd "$SLURM_SUBMIT_DIR" && pwd -P)" == "$(cd "$PVC_REPO" && pwd -P)" ]] || die "submit from $PVC_REPO"
-    [[ -x "$PVC_PY" ]] || die "$PVC_PY missing: rebuild it with llada-span-repair's scripts/tacc/setup_env.sh"
-    [[ -f "$PVC_HF_MODEL/config.json" ]] || die "$PVC_HF_MODEL missing: run llada-span-repair's download_hf.sh"
-    [[ -f "$PVC_GSM8K" ]] || die "$PVC_GSM8K missing: run llada-span-repair's download_data.sh"
-    cd "$PVC_REPO"
-    export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONNOUSERSITE=1 PYTHONUNBUFFERED=1
-    export HF_HOME=$SCRATCH/pvc/hf-cache PYTHONPATH=$PVC_REPO/src CUDA_DEVICE_ORDER=PCI_BUS_ID
-    mkdir -p "$1"
-    nvidia-smi --query-gpu=index,name,memory.total,driver_version --format=csv,noheader | tee "$1/gpus.txt"
-    [[ "$(grep -c A100 "$1/gpus.txt")" -ge "$PVC_GPUS" ]] || die "expected $PVC_GPUS A100s"
-    echo "commit $(git rev-parse HEAD)"
+export PYTHONPATH=$PWD/src PYTHONNOUSERSITE=1 PYTHONUNBUFFERED=1 OMP_NUM_THREADS=8
+export HF_HOME=$LOCAL/hf HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 TOKENIZERS_PARALLELISM=false
+export USE_HUB_KERNELS=0  # transformers 5 would otherwise try to download layer kernels, and compute nodes are offline
+export CUDA_DEVICE_ORDER=PCI_BUS_ID PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True CUBLAS_WORKSPACE_CONFIG=:4096:8
+
+job_info() {
+    echo "job $SLURM_JOB_ID on $(hostname), commit $(git describe --always --dirty --abbrev=12)"
+    nvidia-smi --query-gpu=index,name,memory.total,driver_version --format=csv,noheader
+    [[ "$(nvidia-smi --query-gpu=name --format=csv,noheader | grep -c A100)" -eq "$GPUS" ]] || die "expected $GPUS A100s"
+    "$PY" - <<'PY'
+import numpy, torch, transformers
+print(f"torch {torch.__version__}, transformers {transformers.__version__}, numpy {numpy.__version__}")
+for i in range(torch.cuda.device_count()):
+    x = torch.ones(512, 512, device=f"cuda:{i}", dtype=torch.bfloat16)
+    assert float((x @ x)[0, 0]) == 512
+print(f"{torch.cuda.device_count()} GPUs work")
+PY
 }
 
-# Copy the model to node-local /tmp once so the workers don't all read it from Lustre. Sets MODEL_PATH.
+# Copy the model to the node's own disk, so that three processes don't read it over the network. Sets MODEL.
 stage_model() {
-    MODEL_PATH=$PVC_HF_MODEL
-    local avail_gb
-    avail_gb=$(df -BG --output=avail /tmp | tail -1 | tr -dc '0-9')
-    if [[ "${avail_gb:-0}" -ge 25 ]]; then
-        trap 'rm -rf "/tmp/pvc_${SLURM_JOB_ID}"' EXIT
-        mkdir -p "/tmp/pvc_${SLURM_JOB_ID}"
-        cp -r "$PVC_HF_MODEL" "/tmp/pvc_${SLURM_JOB_ID}/"
-        MODEL_PATH=/tmp/pvc_${SLURM_JOB_ID}/$(basename "$PVC_HF_MODEL")
+    MODEL=$PVC_MODEL
+    if [[ "$(df -BG --output=avail /tmp | tail -1 | tr -dc '0-9')" -ge 25 ]]; then
+        MODEL=$LOCAL/llada
+        mkdir -p "$MODEL"
+        cut -d' ' -f3 "$MANIFEST" | xargs -P 6 -I{} cp -L "$PVC_MODEL/{}" "$MODEL/"
     fi
-    echo "model path: $MODEL_PATH"
+    echo "model at $MODEL"
 }
 
-# One independent process per GPU, no DDP.
-WORKER_PIDS=()
-WORKER_LOGS=()
-
-start_worker() {  # start_worker <gpu_index> <log_file> <pvc.run arguments...>
+PIDS=() LOGS=()
+on_gpu() {  # on_gpu <gpu> <log> <command...>: run a command or function on one GPU, in the background
     local gpu=$1 log=$2
     shift 2
-    CUDA_VISIBLE_DEVICES=$gpu "$PVC_PY" -m pvc.run --model-dir "$MODEL_PATH" --gsm8k "$PVC_GSM8K" "$@" \
-        >> "$log" 2>&1 &
-    WORKER_PIDS+=("$!")
-    WORKER_LOGS+=("$log")
+    # Each process gets its own copy of LLaDA's modelling code, because writing it is not safe in parallel.
+    CUDA_VISIBLE_DEVICES=$gpu HF_MODULES_CACHE=$LOCAL/modules$gpu "$@" >> "$log" 2>&1 &
+    PIDS+=("$!")
+    LOGS+=("$log")
 }
 
-wait_workers() {
-    local i fail=0
-    for i in "${!WORKER_PIDS[@]}"; do
-        wait "${WORKER_PIDS[$i]}" || { echo "worker $i failed:"; tail -n 30 "${WORKER_LOGS[$i]}"; fail=1; }
+wait_all() {  # fails if any background command failed, and shows why
+    local i failed=0
+    for i in "${!PIDS[@]}"; do
+        if ! wait "${PIDS[$i]}"; then
+            echo "---- failed: the end of ${LOGS[$i]}"
+            tail -n 40 "${LOGS[$i]}"
+            failed=1
+        fi
     done
-    [[ "$fail" -eq 0 ]] || die "one or more workers failed"
+    PIDS=() LOGS=()
+    return "$failed"
 }
+
+run() { "$PY" -m pvc.run --data-dir "$PVC_DATA" --model-dir "$MODEL" "$@"; }
+baselines() { "$PY" -m pvc.baselines --official "$PVC_OFFICIAL" --model-dir "$MODEL" "$@"; }

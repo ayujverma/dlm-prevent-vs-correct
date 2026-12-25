@@ -29,7 +29,9 @@ class LLaDA:
         config = AutoConfig.from_pretrained(path, trust_remote_code=True)
         cls = get_class_from_dynamic_module(config.auto_map["AutoModelForCausalLM"], path)
         _patch_for_transformers_v5(cls)
-        model = cls.from_pretrained(path, config=config, dtype=dtype, low_cpu_mem_usage=True)
+        # use_kernels=False: on CUDA, transformers 5 otherwise swaps layers for kernels fetched from the Hub,
+        # which fails on offline compute nodes.
+        model = cls.from_pretrained(path, config=config, dtype=dtype, use_kernels=False)
         self._setup(model.to(device).eval(), AutoTokenizer.from_pretrained(path, trust_remote_code=True))
 
     def _setup(self, model, tokenizer) -> None:
@@ -51,6 +53,10 @@ class LLaDA:
         """[B, end - start, V] float32 logits. Rows share one length, so no padding mask is needed."""
         self._window = slice(start, end)
         return self.model(input_ids=x, use_cache=False).logits.float()
+
+    def all_logits(self, x: torch.Tensor) -> torch.Tensor:
+        """[B, L, V] float32 logits, as LLaDA's own generate expects them."""
+        return self.logits(x, 0, x.shape[1])
 
     def encode_prompt(self, prompt: str) -> list[int]:
         text = self.tokenizer.apply_chat_template(

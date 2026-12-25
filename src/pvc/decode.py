@@ -35,6 +35,16 @@ def gumbel(model: Model, width: int, *key: object) -> torch.Tensor:
     return -torch.log(-torch.log(u.clamp(1e-20, 1 - 1e-7)))
 
 
+def noise_rows(model: Model, width: int, keys: Sequence[tuple | None], *step: object) -> torch.Tensor:
+    """[len(keys), width, V] noise. Rows with the same key share it, and a row with key None is greedy."""
+    made: dict[tuple | None, torch.Tensor] = {}
+    for key in keys:
+        if key not in made:
+            made[key] = (torch.zeros((width, model.vocab_size), device=model.device) if key is None
+                         else gumbel(model, width, *key, *step))
+    return torch.stack([made[key] for key in keys])
+
+
 def block_logits(model: Model, x: torch.Tensor, start: int, end: int, max_rows: int = 64) -> torch.Tensor:
     """Logits for one block with the mask token ruled out."""
     out = torch.cat([model.logits(part, start, end) for part in x.split(max_rows)])
@@ -83,8 +93,8 @@ def finish(
     steps: int,
     block_length: int,
     tokens_per_step: int,
-    temperature: float = 0.0,
-    noise_keys: Sequence[tuple] | None = None,
+    temperature: float = 1.0,
+    noise_keys: Sequence[tuple | None] | None = None,
     max_rows: int = 64,
     on_step: Callable[[Step], None] | None = None,
 ) -> list[list[int]]:
@@ -92,7 +102,7 @@ def finish(
 
     `steps` is the number of passes left in the current block and is the same for all rows, whatever their mask
     counts. That is what keeps compute matched between arms. Rows that contain EOS stop at the end of a block.
-    `noise_keys[b]` names row b's noise stream; without it decoding is greedy.
+    `noise_keys[b]` names row b's noise stream. Without a key, a row is decoded greedily.
     """
     x = x.clone()
     n_blocks = (x.shape[1] - prompt_len) // block_length
@@ -111,12 +121,7 @@ def finish(
             for rows in torch.arange(len(alive), device=x.device).split(max_rows):
                 noise = None
                 if noise_keys is not None:
-                    cache: dict[tuple, torch.Tensor] = {}
-                    for r in rows.tolist():
-                        key = noise_keys[alive[r]]
-                        if key not in cache:
-                            cache[key] = gumbel(model, block_length, *key, b, s)
-                    noise = torch.stack([cache[noise_keys[alive[r]]] for r in rows.tolist()])
+                    noise = noise_rows(model, block_length, [noise_keys[alive[r]] for r in rows.tolist()], b, s)
                 tokens, conf = pick(block_logits(model, x[rows], start, end, max_rows), temperature, noise)
                 parts.append(commit_top(x[rows], start, tokens, conf, counts[rows], model.mask_id))
             x = torch.cat(parts)

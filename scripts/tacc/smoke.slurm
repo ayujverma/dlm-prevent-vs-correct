@@ -1,33 +1,52 @@
 #!/bin/bash
-#SBATCH -J pvc-smoke
+#SBATCH -J pvc
 #SBATCH -A ASC26098
 #SBATCH -p gpu-a100
 #SBATCH -N 1
 #SBATCH -n 1
-#SBATCH -t 01:30:00
-#SBATCH -o slurm-%x-%j.out
+#SBATCH -t 02:00:00
+#SBATCH -o slurm-pvc-smoke-%j.out
+#SBATCH --dependency=singleton
 #SBATCH --no-requeue
 #
-# Submit from $WORK/pvc/repo:  sbatch scripts/tacc/smoke.slurm
-# GPU 0: 5 problems with a few seeds. GPU 1: 3 problems with the protocol's settings, to time the real run.
-# Both use reserve problems, and neither is a result.
+# Step 0, about 45 minutes: 20 reserve problems per set, each run twice on different GPUs. Checks that the arms are
+# deterministic, that grading is right, that the greedy decoder matches LLaDA's own, and that the official baseline
+# code gives sensible numbers. Then it times the main run. Ends with SMOKE TEST PASSED or a list of what failed.
+#   sbatch scripts/tacc/smoke.slurm
 
-source "$SLURM_SUBMIT_DIR/scripts/tacc/tacc_env.sh"
-OUT=$PVC_RESULTS/smoke/$SLURM_JOB_ID
-start_job "$OUT"
-"$PVC_PY" -m pytest -q -p no:cacheprovider
+cd "$SLURM_SUBMIT_DIR"
+source scripts/tacc/tacc_env.sh
+OUT=$RESULTS/smoke/$SLURM_JOB_ID
+SETS=(gsm8k mbpp sudoku)
+mkdir -p "$OUT"
+job_info
+
+echo "== unit tests"
+CUDA_VISIBLE_DEVICES="" PVC_OFFICIAL=$PVC_OFFICIAL "$PY" -m pytest -p no:cacheprovider > "$OUT/tests.log" 2>&1 \
+    || { tail -n 60 "$OUT/tests.log"; die "the unit tests failed"; }
+tail -n 1 "$OUT/tests.log"
+
+echo "== model"
 stage_model
+awk '{print $1 "  " $3}' "$MANIFEST" | (cd "$MODEL" && sha256sum -c --quiet) \
+    || die "the files in $PVC_MODEL differ from the official LLaDA-8B-Instruct"
+echo "all files match the official release"
 
-start_worker 0 "$OUT/smoke.log" --mode smoke --out-dir "$OUT/smoke"
-start_worker 1 "$OUT/timing.log" --mode timing --out-dir "$OUT/timing"
-wait_workers
-tail -n 5 "$OUT/smoke.log" "$OUT/timing.log"
-"$PVC_PY" -m pvc.analyze "$OUT/smoke"
-"$PVC_PY" -m pvc.analyze "$OUT/timing"
-"$PVC_PY" - "$OUT/timing/report.json" "$PVC_GPUS" <<'EOF'
-import json, sys
-b = json.load(open(sys.argv[1]))["bookkeeping"]
-hours = b["seconds_per_problem"] * 600 / int(sys.argv[2]) / 3600
-print(f"full run, extrapolated from {b['problems']} problems: about {hours:.0f} hours on one node")
-EOF
-echo "SMOKE PASSED: $OUT"
+echo "== problems, started $(date +%H:%M)"
+first() {
+    run --mode smoke --tasks "${SETS[@]}" --out-dir "$OUT/a" && baselines --run-dir "${SETS[@]/#/$OUT/a/}"
+}
+third() {
+    "$PY" -m pvc.smoke decoder --out-dir "$OUT" --data-dir "$PVC_DATA" --official "$PVC_OFFICIAL" --model-dir "$MODEL" \
+        && run --mode timing --tasks "${SETS[@]}" --out-dir "$OUT/timing"
+}
+on_gpu 0 "$OUT/gpu0.log" first
+on_gpu 1 "$OUT/gpu1.log" run --mode smoke --tasks "${SETS[@]}" --out-dir "$OUT/b"
+on_gpu 2 "$OUT/gpu2.log" third
+wait_all || die "a GPU process failed"
+
+echo "== checks, started $(date +%H:%M)"
+"$PY" -m pvc.smoke report --out-dir "$OUT" --data-dir "$PVC_DATA" --official "$PVC_OFFICIAL" \
+    || die "the smoke test failed: see the table above, also in $OUT/summary.md"
+ln -sfn "$SLURM_JOB_ID" "$RESULTS/smoke/passed"
+echo "Next, if it is not already in the queue: sbatch scripts/tacc/pilot.slurm"
