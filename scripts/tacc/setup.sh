@@ -3,7 +3,7 @@
 #
 # Finds the Python environment, LLaDA-8B-Instruct and the datasets that dlm-cw and llada-span-repair left on TACC,
 # fetches the official code of the baselines at fixed commits, and writes the paths to $WORK/pvc/env.sh for the jobs.
-# It uses no GPU, does not import torch, changes nothing outside $WORK/pvc, and is safe to run again.
+# It uses no GPU, does not import torch, writes only to $WORK/pvc and $SCRATCH/pvc, and is safe to run again.
 # To use another environment or model, set it first, e.g.   PVC_VENV=/path/to/venv bash scripts/tacc/setup.sh
 
 set -euo pipefail
