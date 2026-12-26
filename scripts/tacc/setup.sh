@@ -55,7 +55,7 @@ while read -r sha size name; do
     done
     echo "  downloading $name ($((size / 1000000)) MB)"
     if [[ "$(stat -c %s "$MODEL/$name.part" 2>/dev/null)" != "$size" ]]; then
-        curl -fL --no-progress-meter --retry 5 -C - -o "$MODEL/$name.part" "$MODEL_URL/$name"
+        curl -fsSL --retry 5 -C - -o "$MODEL/$name.part" "$MODEL_URL/$name"
     fi
     is_file "$MODEL/$name.part" "$size" "$sha" || { rm -f "$MODEL/$name.part"; die "$name is damaged: run this again"; }
     mv -f "$MODEL/$name.part" "$MODEL/$name"
