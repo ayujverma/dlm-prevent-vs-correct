@@ -65,14 +65,10 @@ def prepare_out_dir(out_dir: Path, meta: dict) -> None:
     """Record the run's settings, and refuse to mix two different settings in one directory."""
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / "meta.json"
-    if not path.exists():
+    if not path.exists():  # the shards of one job may all get here, and then write the same thing
         tmp = out_dir / f".meta.{os.uname().nodename}.{os.getpid()}"
         tmp.write_text(json.dumps(meta, indent=2) + "\n")
-        try:
-            os.link(tmp, path)  # atomic: only the first shard creates it
-        except FileExistsError:
-            pass
-        tmp.unlink()
+        tmp.replace(path)
     have = json.loads(path.read_text())
     for field in ("task", "mode", "fingerprint", "n_problems"):
         if have[field] != meta[field]:

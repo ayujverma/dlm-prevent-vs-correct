@@ -13,12 +13,12 @@
 # deterministic, that grading is right, that our greedy decoder matches LLaDA's own, and that the official baseline
 # code gives sensible numbers. It also times the main run. Ends with SMOKE TEST PASSED, or says what failed.
 #   sbatch scripts/tacc/smoke.slurm
-# To repeat only the checks of an earlier run, keeping its GPU work:   OUT=<its folder> sbatch scripts/tacc/smoke.slurm
+# To continue an earlier smoke test, keeping its GPU work:   PVC_OUT=<its folder> sbatch scripts/tacc/smoke.slurm
 
 set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"
 source scripts/tacc/tacc_env.sh
-OUT=${OUT:-$RESULTS/smoke/$SLURM_JOB_ID}
+OUT=${PVC_OUT:-$RESULTS/smoke/$SLURM_JOB_ID}
 SETS=(gsm8k mbpp sudoku)
 mkdir -p "$OUT"
 check_node

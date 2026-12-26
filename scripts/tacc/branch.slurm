@@ -44,7 +44,10 @@ measure() {  # measure <set>: every arm, then the baselines, then the tests
     done
     wait_all || echo "WARNING: the baselines were not all scored. Submit this job again to retry them."
     "$PY" -m pvc.analyze "$OUT/$1" --data-dir "$PVC_DATA" --official "$PVC_OFFICIAL" || die "$1 was not analysed. $AGAIN"
-    [[ "$(report "$1" step1_passed)" != None ]] || die "time is up before $1 was finished. $AGAIN"
+    if [[ "$(report "$1" step1_passed)" == None ]]; then
+        echo "TIME IS UP before $1 was finished. Nothing is lost. $AGAIN"
+        exit
+    fi
 }
 
 for name in $KEPT; do

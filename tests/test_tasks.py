@@ -84,6 +84,11 @@ def test_mbpp_run_tests(code, base, plus):
     assert run_tests(code, GOLD, timeout_s=2 if "while" in code else 20)[:2] == (base, plus)
 
 
+def test_mbpp_verdicts_do_not_depend_on_the_order_of_sets():
+    code = "def f(x):\n    return x + 1 if list(set('abcdefgh'))[0] < 'e' else 0"
+    assert len({run_tests(code, GOLD) for _ in range(12)}) == 1
+
+
 def test_mbpp_loading_and_extraction(tmp_path):
     path = tmp_path / "MbppPlus.jsonl.gz"
     rows = [{"task_id": f"Mbpp/{n}", "prompt": '"""\nAdd one.\n"""\n', "entry_point": "f", "base_input": [[1]],

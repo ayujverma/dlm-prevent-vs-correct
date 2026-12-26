@@ -132,8 +132,9 @@ report(passed=True, reason="ok")
 """
 
 
-# On a node with many cores, numpy's thread pools alone would exceed the memory limit.
-_ONE_THREAD = {"OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
+# A fixed hash seed gives programs that depend on the order of a set the same verdict every time. One thread, because
+# on a node with many cores numpy's thread pools alone would exceed the memory limit.
+_CHILD_ENV = {"PYTHONHASHSEED": "0", "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
 
 
 def run_tests(code: str, gold: dict, timeout_s: float = 20.0) -> tuple[bool, bool, str]:
@@ -142,9 +143,9 @@ def run_tests(code: str, gold: dict, timeout_s: float = 20.0) -> tuple[bool, boo
     payload = json.dumps({"candidate": code, **gold, "cpu_s": math.ceil(timeout_s), "nonce": nonce})
     with tempfile.TemporaryDirectory() as tmp:
         try:
-            proc = subprocess.run([sys.executable, "-I", "-c", _HARNESS], input=payload, capture_output=True,
+            proc = subprocess.run([sys.executable, "-s", "-P", "-c", _HARNESS], input=payload, capture_output=True,
                                   text=True, errors="replace", timeout=timeout_s, cwd=tmp,
-                                  env={"PATH": os.environ.get("PATH", ""), "PYTHONNOUSERSITE": "1", **_ONE_THREAD})
+                                  env={"PATH": os.environ.get("PATH", ""), **_CHILD_ENV})
             out = proc.stdout
             killed = proc.returncode in (-signal.SIGXCPU, -signal.SIGKILL)  # CPU limit
             reason = "timeout" if killed else f"exit{proc.returncode}"

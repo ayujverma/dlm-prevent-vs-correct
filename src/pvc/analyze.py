@@ -255,9 +255,9 @@ def summary(task: str, report: dict) -> str:
             lines += ["", f"- Right in the end: hold {s['hold_success']:.1%}, commit {s['commit_success']:.1%}.",
                       f"- The two end differently in {s['differ_share']:.1%} of runs with the same randomness"
                       + (f", and in {s['greedy_differ_share']:.1%} of greedy runs." if "greedy_differ_share" in s else "."),
-                      *(f"- {s[f'{k}_winners']['tokens']} tokens favoured {k} on the first half of the seeds. On the "
-                        f"other half the gap was {s[f'{k}_winners']['heldout_gap']:+.3f} "
-                        f"(95% bound {s[f'{k}_winners']['lower95']:+.3f})." for k in ("hold", "commit")),
+                      *(f"- {w['tokens']} tokens favoured {k} on the first half of the seeds"
+                        + (f". On the other half the gap was {w['heldout_gap']:+.3f} (95% bound {w['lower95']:+.3f})."
+                           if w["tokens"] else ".") for k in ("hold", "commit") for w in [s[f"{k}_winners"]]),
                       f"- Spread of true effects (SD) {s['effect_sd']:.3f}. Choosing per token beats the better single "
                       f"rule by {s['switching_gain']:+.3f}."]
         if "step2" in r:
