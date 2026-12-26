@@ -9,59 +9,52 @@
 #SBATCH --dependency=singleton
 #SBATCH --no-requeue
 #
-# Steps 1 and 2, the experiment: hold vs commit at uncertain tokens on the sets the pilot kept. GSM8K runs first and
-# decides: if step 1 fails there, the job stops. If it runs out of time, submit it again and it continues.
+# Steps 1 and 2, the experiment: hold vs commit at uncertain tokens, on the sets the pilot kept. GSM8K runs first and
+# decides: if step 1 fails there, the other sets are not run. If it stops early, submit it again and it continues.
 #   sbatch scripts/tacc/branch.slurm
 
+set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"
 source scripts/tacc/tacc_env.sh
 OUT=$RESULTS/branch
+AGAIN="Submit the same job again to continue: sbatch scripts/tacc/branch.slurm"
 [[ -f "$RESULTS/pilot/sets.json" ]] || die "the pilot has not finished yet: sbatch scripts/tacc/pilot.slurm"
 [[ -z "$(git status --porcelain --untracked-files=no)" ]] || die "the code has local changes: commit or undo them first"
-read -r -a KEPT <<< "$("$PY" -c 'import json, sys; print(*json.load(open(sys.argv[1]))["kept"])' "$RESULTS/pilot/sets.json")"
-[[ "${KEPT[0]:-}" == gsm8k ]] || die "the pilot found too few open states on GSM8K, which decides the study"
+KEPT=$("$PY" -c 'import json, sys; print(*json.load(open(sys.argv[1]))["kept"])' "$RESULTS/pilot/sets.json")
+echo "sets kept by the pilot: ${KEPT:-none}"
+[[ "$KEPT" == gsm8k* ]] || die "the pilot found too few open states on GSM8K, which decides the study"
 mkdir -p "$OUT"
-job_info
-echo "sets kept by the pilot: ${KEPT[*]}"
+check_node
 stage_model
 
-state_of() {  # state_of <set>: unfinished, "stopped at step 1", or go
-    "$PY" - "$OUT/$1" <<'PY'
-import json, sys
-from pathlib import Path
-from pvc.config import HEADLINE
-report = json.loads((Path(sys.argv[1]) / "report.json").read_text())
-if "comparisons" not in report:
-    print("unfinished")
-else:
-    print("go" if report["comparisons"][HEADLINE].get("step1", {}).get("passed") else "stopped at step 1")
-PY
+report() {  # report <set> <field>
+    "$PY" -c 'import json, sys; print(json.load(open(sys.argv[1])).get(sys.argv[2]))' "$OUT/$1/report.json" "$2"
 }
 
-measure() {  # measure <set...>: all arms, then the baselines, then the tests
-    local gpu name minutes=$(((47 * 3600 - SECONDS) / 60))
-    echo "== $*, started $(date '+%a %H:%M')"
+measure() {  # measure <set>: every arm, then the baselines, then the tests
+    local gpu minutes=$(((47 * 3600 - SECONDS) / 60))
+    echo "== $1, started $(date '+%a %H:%M')"
     for gpu in $(seq 0 $((GPUS - 1))); do
-        on_gpu "$gpu" "$OUT/gpu$gpu.log" run --mode branch --tasks "$@" --out-dir "$OUT" --shard "$gpu/$GPUS" \
+        on_gpu "$gpu" "$OUT/$1-gpu$gpu.log" run --mode branch --tasks "$1" --out-dir "$OUT" --shard "$gpu/$GPUS" \
             --max-minutes "$minutes"
     done
-    wait_all || die "a GPU process failed. Submit this job again to continue where it stopped."
+    wait_all || die "a GPU process failed. $AGAIN"
     for gpu in $(seq 0 $((GPUS - 1))); do
-        on_gpu "$gpu" "$OUT/baselines$gpu.log" baselines --run-dir "${@/#/$OUT/}" --shard "$gpu/$GPUS"
+        on_gpu "$gpu" "$OUT/$1-baselines$gpu.log" baselines --run-dir "$OUT/$1" --shard "$gpu/$GPUS"
     done
     wait_all || echo "WARNING: the baselines were not all scored. Submit this job again to retry them."
-    for name in "$@"; do
-        "$PY" -m pvc.analyze "$OUT/$name" --data-dir "$PVC_DATA" --official "$PVC_OFFICIAL"
-    done
+    "$PY" -m pvc.analyze "$OUT/$1" --data-dir "$PVC_DATA" --official "$PVC_OFFICIAL" || die "$1 was not analysed. $AGAIN"
+    [[ "$(report "$1" step1_passed)" != None ]] || die "time is up before $1 was finished. $AGAIN"
 }
 
-measure gsm8k
-if [[ "$(state_of gsm8k)" == go && "${#KEPT[@]}" -gt 1 ]]; then
-    measure "${KEPT[@]:1}"
-fi
-for name in "${KEPT[@]}"; do
-    state=$([[ -f "$OUT/$name/report.json" ]] && state_of "$name" || echo "not run")
-    [[ "$state" != unfinished ]] || die "time is up with $name unfinished. Submit the same job again to continue."
-    echo "$name: $state"
+for name in $KEPT; do
+    measure "$name"
+    if [[ "$name" == gsm8k && "$(report gsm8k step1_passed)" != True ]]; then
+        echo "GSM8K did not pass step 1, so the other sets are not run."
+        break
+    fi
 done
 echo "DONE. Reports: $OUT/*/summary.md"
+for name in $KEPT; do
+    [[ ! -f "$OUT/$name/report.json" ]] || echo "  $name: $(report "$name" verdict)"
+done

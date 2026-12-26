@@ -54,7 +54,8 @@ def test_our_greedy_decoder_matches_llada_generate(official, random_net, monkeyp
                                                                **SMALL), False, 64) for p in task.problems]
     (name, ok, detail), = smoke.check_official_decoder("gsm8k", ours, tmp_path / "gsm8k.json")
     assert ok and detail == "6 of 6 outputs identical, same verdict on 6"
-    ours[0]["greedy_ids"] = ours[1]["greedy_ids"] = [0]
+    for r in ours[:4]:
+        r["greedy_ids"] = [0]
     assert smoke.check_official_decoder("gsm8k", ours, tmp_path / "gsm8k.json")[0][1] is False
 
 

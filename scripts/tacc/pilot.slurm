@@ -9,17 +9,18 @@
 #SBATCH --dependency=singleton
 #SBATCH --no-requeue
 #
-# The pilot, about 1-2 hours: 100 other reserve problems per set, 16 ordinary rollouts per state, no arms. Counts the
-# states where 10-90% of the rollouts end right, and decides which sets the main run uses. If it runs out of time,
+# The pilot, 1-2 hours: 100 other reserve problems per set, 16 ordinary rollouts per state, no arms. Counts the
+# states where 10-90% of the rollouts end right, and decides which sets the main run uses. If it stops early,
 # submit it again and it continues.
 #   sbatch scripts/tacc/pilot.slurm
 
+set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"
 source scripts/tacc/tacc_env.sh
 [[ -f "$RESULTS/smoke/passed/PASSED" ]] || die "the smoke test has not passed yet: sbatch scripts/tacc/smoke.slurm"
 OUT=$RESULTS/pilot
 mkdir -p "$OUT"
-job_info
+check_node
 stage_model
 
 echo "== pilot, started $(date +%H:%M)"

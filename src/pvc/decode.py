@@ -55,8 +55,7 @@ def block_logits(model: Model, x: torch.Tensor, start: int, end: int, max_rows: 
 def pick(logits: torch.Tensor, temperature: float, noise: torch.Tensor | None) -> tuple[torch.Tensor, torch.Tensor]:
     """(tokens, confidence). Confidence is the T=1 probability of the token, as in LLaDA's generate."""
     tokens = logits.argmax(-1) if noise is None else (logits / temperature + noise).argmax(-1)
-    logp = logits.gather(-1, tokens[..., None])[..., 0] - logits.logsumexp(-1)
-    return tokens, logp.exp()
+    return tokens, logits.softmax(-1).gather(-1, tokens[..., None])[..., 0]
 
 
 def steps_for(n_masked: int, tokens_per_step: int) -> int:

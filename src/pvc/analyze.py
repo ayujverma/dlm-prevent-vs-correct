@@ -310,6 +310,7 @@ def main(argv: list[str] | None = None) -> dict:
         arms = [HEADLINE] + [a for a in ARM_NAMES if a != HEADLINE]
         report["comparisons"] = {arm: evaluate(tokens, arm) for arm in arms}
         report["verdict"] = report["comparisons"][HEADLINE]["verdict"]
+        report["step1_passed"] = report["comparisons"][HEADLINE].get("step1", {}).get("passed", False)
     (args.run_dir / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     text = summary(task, report)
     (args.run_dir / "summary.md").write_text(text)

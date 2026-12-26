@@ -1,4 +1,5 @@
 # Settings and helpers shared by the jobs. The .slurm files source it; do not run it directly.
+# shellcheck shell=bash disable=SC2034
 
 set -euo pipefail
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -9,13 +10,12 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 source "$WORK/pvc/env.sh"  # PVC_VENV, PVC_MODEL, PVC_DATA, PVC_OFFICIAL
 PY=$PVC_VENV/bin/python
 RESULTS=$WORK/pvc/results
-MANIFEST=scripts/tacc/llada-8b-instruct.txt
+MANIFEST=$PWD/scripts/tacc/llada-8b-instruct.txt
 GPUS=3
-[[ -f src/pvc/run.py ]] || die "submit from the repository folder"
 [[ -x "$PY" ]] || die "$PVC_VENV is gone (SCRATCH is purged after 10 days): run scripts/tacc/setup.sh again"
 [[ -d "$PVC_MODEL" && -d "$PVC_DATA" && -d "$PVC_OFFICIAL" ]] || die "files moved: run scripts/tacc/setup.sh again"
 
-LOCAL=/tmp/pvc_$SLURM_JOB_ID  # node-local, removed when the job ends
+LOCAL=/tmp/pvc_$SLURM_JOB_ID  # on the node's own disk, removed when the job ends
 mkdir -p "$LOCAL"
 trap 'rm -rf "$LOCAL"' EXIT
 
@@ -24,22 +24,24 @@ export HF_HOME=$LOCAL/hf HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 TOKENIZERS_PARA
 export USE_HUB_KERNELS=0  # transformers 5 would otherwise try to download layer kernels, and compute nodes are offline
 export CUDA_DEVICE_ORDER=PCI_BUS_ID PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True CUBLAS_WORKSPACE_CONFIG=:4096:8
 
-job_info() {
-    echo "job $SLURM_JOB_ID on $(hostname), commit $(git describe --always --dirty --abbrev=12)"
+check_node() {  # the right GPUs, all of them usable from torch
+    echo "job $SLURM_JOB_ID on $(hostname), commit $(git describe --always --dirty --abbrev=12), $(date)"
     nvidia-smi --query-gpu=index,name,memory.total,driver_version --format=csv,noheader
-    [[ "$(nvidia-smi --query-gpu=name --format=csv,noheader | grep -c A100)" -eq "$GPUS" ]] || die "expected $GPUS A100s"
-    "$PY" - <<'PY'
+    "$PY" - "$GPUS" <<'PY'
+import sys
 import numpy, torch, transformers
 print(f"torch {torch.__version__}, transformers {transformers.__version__}, numpy {numpy.__version__}")
-for i in range(torch.cuda.device_count()):
+names = [torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())]
+if len(names) != int(sys.argv[1]) or not all("A100" in n for n in names):
+    sys.exit(f"ERROR: expected {sys.argv[1]} A100s, torch sees {names}")
+for i in range(len(names)):
     x = torch.ones(512, 512, device=f"cuda:{i}", dtype=torch.bfloat16)
-    assert float((x @ x)[0, 0]) == 512
-print(f"{torch.cuda.device_count()} GPUs work")
+    if float((x @ x)[0, 0]) != 512:
+        sys.exit(f"ERROR: GPU {i} gives wrong results")
 PY
 }
 
-# Copy the model to the node's own disk, so that three processes don't read it over the network. Sets MODEL.
-stage_model() {
+stage_model() {  # copies the model to the node's own disk, so that three processes don't read it over the network
     MODEL=$PVC_MODEL
     if [[ "$(df -BG --output=avail /tmp | tail -1 | tr -dc '0-9')" -ge 25 ]]; then
         MODEL=$LOCAL/llada
@@ -50,10 +52,10 @@ stage_model() {
 }
 
 PIDS=() LOGS=()
-on_gpu() {  # on_gpu <gpu> <log> <command...>: run a command or function on one GPU, in the background
+on_gpu() {  # on_gpu <gpu> <log> <command...>: runs a command or function on one GPU, in the background
     local gpu=$1 log=$2
     shift 2
-    # Each process gets its own copy of LLaDA's modelling code, because writing it is not safe in parallel.
+    # Each GPU gets its own copy of LLaDA's modelling code, because transformers cannot write it safely in parallel.
     CUDA_VISIBLE_DEVICES=$gpu HF_MODULES_CACHE=$LOCAL/modules$gpu "$@" >> "$log" 2>&1 &
     PIDS+=("$!")
     LOGS+=("$log")

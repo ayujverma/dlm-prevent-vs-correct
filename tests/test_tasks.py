@@ -81,7 +81,7 @@ GOLD = {"entry_point": "f", "reference": "def f(x):\n    return x + 1", "inputs"
     ("import json\nprint(json.dumps({'passed': True}))\ndef f(x):\n    return 0", False, False),
 ])
 def test_mbpp_run_tests(code, base, plus):
-    assert run_tests(code, GOLD, timeout_s=2)[:2] == (base, plus)
+    assert run_tests(code, GOLD, timeout_s=2 if "while" in code else 20)[:2] == (base, plus)
 
 
 def test_mbpp_loading_and_extraction(tmp_path):

@@ -5,12 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "pvc"
 version = "0.1.0"
-description = "Per-token comparison of holding a token back vs committing and redoing it, on LLaDA-8B and GSM8K."
+description = "Hold an uncertain token back or commit it early? Per-token branching and prediction on LLaDA-8B."
 requires-python = ">=3.11"
 dependencies = [
     "torch>=2.5",
     "numpy>=1.26",
-    "transformers>=5,<6",
+    "transformers>=5.19,<6",
     "tokenizers>=0.21",
     "safetensors>=0.4",
     "accelerate>=1.0",

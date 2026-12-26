@@ -132,6 +132,10 @@ report(passed=True, reason="ok")
 """
 
 
+# On a node with many cores, numpy's thread pools alone would exceed the memory limit.
+_ONE_THREAD = {"OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
+
+
 def run_tests(code: str, gold: dict, timeout_s: float = 20.0) -> tuple[bool, bool, str]:
     """(passes the original MBPP tests, passes those and EvalPlus's, reason)."""
     nonce = secrets.token_hex(8)  # so the program's own output cannot pose as a result
@@ -140,7 +144,7 @@ def run_tests(code: str, gold: dict, timeout_s: float = 20.0) -> tuple[bool, boo
         try:
             proc = subprocess.run([sys.executable, "-I", "-c", _HARNESS], input=payload, capture_output=True,
                                   text=True, errors="replace", timeout=timeout_s, cwd=tmp,
-                                  env={"PATH": os.environ.get("PATH", ""), "PYTHONNOUSERSITE": "1"})
+                                  env={"PATH": os.environ.get("PATH", ""), "PYTHONNOUSERSITE": "1", **_ONE_THREAD})
             out = proc.stdout
             killed = proc.returncode in (-signal.SIGXCPU, -signal.SIGKILL)  # CPU limit
             reason = "timeout" if killed else f"exit{proc.returncode}"
