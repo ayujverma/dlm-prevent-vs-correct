@@ -21,6 +21,7 @@ source scripts/tacc/tacc_env.sh
 OUT=${PVC_OUT:-$RESULTS/smoke/$SLURM_JOB_ID}
 SETS=(gsm8k mbpp sudoku)
 mkdir -p "$OUT"
+rm -f "$RESULTS/smoke/passed"  # the next jobs need this link, which only a pass puts back
 check_node
 
 echo "== unit tests"

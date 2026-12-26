@@ -2,7 +2,9 @@
 
 A program is right if its function returns what the reference solution returns on every base and EvalPlus test
 input (floats within the task's tolerance), in a separate Python process with CPU, memory and time limits. The
-loader, prompt and comparison come from dlm-cw's verifier.
+loader, prompt and comparison come from dlm-cw's verifier. On 220 published LLaDA-8B programs the verdict is the same
+as that of EvalPlus's own evaluator (evalplus 0.3.1) on all but one, where EvalPlus rejects a correct integer because
+its reference returns a rounded float.
 
 EvalPlus stores inputs as JSON, so tuples arrive as lists and complex numbers as strings. For the 10 tasks in
 BROKEN the reference solution fails this harness against itself (type errors on such inputs, timeouts, or

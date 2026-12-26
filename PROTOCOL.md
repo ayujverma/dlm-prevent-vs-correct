@@ -18,8 +18,8 @@ their product should say who wins.
 
 ## Setup
 
-LLaDA-8B-Instruct, zero-shot, 256 generated tokens (32 for Sudoku), blocks of 32, 4 tokens per pass by confidence
-(LLaDA's own schedule). Rollouts sample at temperature 0.5.
+LLaDA-8B-Instruct with no worked examples in the prompt (Sudoku shows three solved puzzles), 256 generated tokens (32
+for Sudoku), blocks of 32, 4 tokens per pass by confidence (LLaDA's own schedule). Rollouts sample at temperature 0.5.
 
 | Set | Role | Problems in the main run | States per problem | Right means |
 | --- | --- | --- | ---: | --- |
@@ -27,6 +27,8 @@ LLaDA-8B-Instruct, zero-shot, 256 generated tokens (32 for Sudoku), blocks of 32
 | MBPP | Second benchmark | 248 of 368 MBPP+ tasks | up to 4 | The function passes the MBPP and EvalPlus tests |
 | 4×4 Sudoku | Diagnostic: the rules say which tokens must agree | 600 of 720 generated puzzles, each with one solution | 1 | The grid is valid and keeps the clues |
 
+- **Grading** agrees with EvalPlus's own evaluator on 219 of 220 published LLaDA-8B programs, and with the published
+  verdicts on 1,283 of 1,319 published LLaDA-8B answers to GSM8K.
 - **Splits** come from a fixed shuffle. 20 other problems per set are for the smoke test and 100 others for the pilot.
 - **States** are taken from the greedy run, before step 0–3 of a block, each from a different block.
 - **Screening:** 16 ordinary rollouts per state. Only *open* states, where 10–90% end right, are branched, because

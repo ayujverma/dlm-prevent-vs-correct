@@ -49,7 +49,7 @@ they stop early, and continue where they were. Output goes to `slurm-pvc-*.out` 
 | `pvc/published.py` | Compares our accuracy with published LLaDA-8B answers to the same problems |
 | `scripts/power.py` | How often the rules say go on simulated data |
 
-## Tests (CPU, about 2 minutes)
+## Tests (CPU, under a minute)
 
 ```bash
 pip install -e ".[dev]" && python -m pytest
